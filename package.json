@@ -1,0 +1,35 @@
+{
+  "name": "video-desktop-pet",
+  "version": "1.0.0",
+  "description": "An Electron desktop pet generated from a video asset.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "package:mac": "electron-builder --mac dmg",
+    "package:win": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "local.video-desktop-pet",
+    "productName": "Video Desktop Pet",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "target": [
+        "dmg"
+      ]
+    },
+    "win": {
+      "target": [
+        "portable"
+      ]
+    }
+  }
+}

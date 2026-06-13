@@ -1,0 +1,155 @@
+<!doctype html>
+<html>
+  <body style="margin:0;background:#202020">
+    <canvas id="sheet" width="1280" height="960"></canvas>
+    <video id="video" muted playsinline preload="auto" src="../assets/pet.mp4"></video>
+    <script>
+      const { ipcRenderer } = require('electron');
+      const video = document.getElementById('video');
+      const canvas = document.getElementById('sheet');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const FRAME_COUNT = 72;
+      const SAMPLE_COUNT = 24;
+      const CELL_W = 160;
+      const CELL_H = 150;
+      const COLS = 8;
+      const W = canvas.width;
+      const H = canvas.height;
+
+      function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+      }
+
+      function seek(time) {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('seek timeout')), 6000);
+          video.addEventListener(
+            'seeked',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+          video.currentTime = clamp(time, 0, Math.max(0, video.duration - 0.04));
+        });
+      }
+
+      function sampleBackground(data, width, height) {
+        const points = [[6, 6], [width - 7, 6], [6, height - 7], [width - 7, height - 7], [Math.floor(width / 2), 6]];
+        const bg = { r: 0, g: 0, b: 0 };
+        for (const [x, y] of points) {
+          const i = (y * width + x) * 4;
+          bg.r += data[i];
+          bg.g += data[i + 1];
+          bg.b += data[i + 2];
+        }
+        bg.r /= points.length;
+        bg.g /= points.length;
+        bg.b /= points.length;
+        return bg;
+      }
+
+      function removeBackground(frame, width, height) {
+        const data = frame.data;
+        const bg = sampleBackground(data, width, height);
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const y = Math.floor((i / 4) / width);
+          const dr = r - bg.r;
+          const dg = g - bg.g;
+          const db = b - bg.b;
+          const bgDistance = Math.sqrt(dr * dr + dg * dg + db * db);
+          const isGreen = g > 72 && g > r * 1.13 && g > b * 1.08;
+          const isFlatBg = bgDistance < 62;
+          const isTopText = y < height * 0.1;
+          if (isGreen || isFlatBg || isTopText) data[i + 3] = 0;
+          else if (g > r && g > b) data[i + 1] = Math.round(g * 0.74);
+        }
+        return frame;
+      }
+
+      function alphaBounds(frame, width, height) {
+        const data = frame.data;
+        let minX = width;
+        let minY = height;
+        let maxX = -1;
+        let maxY = -1;
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            if (data[(y * width + x) * 4 + 3] > 28) {
+              minX = Math.min(minX, x);
+              minY = Math.min(minY, y);
+              maxX = Math.max(maxX, x);
+              maxY = Math.max(maxY, y);
+            }
+          }
+        }
+        return maxX < minX ? { minX: 0, minY: 0, maxX: width - 1, maxY: height - 1 } : { minX, minY, maxX, maxY };
+      }
+
+      async function run() {
+        await new Promise((resolve, reject) => {
+          if (video.readyState >= 1) {
+            resolve();
+            return;
+          }
+          const timer = setTimeout(() => reject(new Error('metadata timeout')), 8000);
+          video.addEventListener('loadedmetadata', () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+          video.load();
+        });
+
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const source = document.createElement('canvas');
+        source.width = vw;
+        source.height = vh;
+        const sourceCtx = source.getContext('2d', { willReadFrequently: true });
+
+        ctx.fillStyle = '#202020';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#fff';
+        ctx.font = '24px Arial';
+        ctx.fillText('Sprite contact sheet: sampled frames from source video', 24, 34);
+        ctx.font = '15px Arial';
+        ctx.fillText('Check which frame number faces right / left / up / down before setting anchors.', 24, 58);
+
+        for (let s = 0; s < SAMPLE_COUNT; s += 1) {
+          const frameIndex = Math.round((s * FRAME_COUNT) / SAMPLE_COUNT) % FRAME_COUNT;
+          const time = video.duration * (frameIndex / FRAME_COUNT);
+          await seek(time);
+          sourceCtx.clearRect(0, 0, vw, vh);
+          sourceCtx.drawImage(video, 0, 0, vw, vh);
+          const frame = removeBackground(sourceCtx.getImageData(0, 0, vw, vh), vw, vh);
+          sourceCtx.putImageData(frame, 0, 0);
+          const bounds = alphaBounds(frame, vw, vh);
+          const bw = bounds.maxX - bounds.minX + 1;
+          const bh = bounds.maxY - bounds.minY + 1;
+          const scale = Math.min((CELL_W - 18) / bw, (CELL_H - 42) / bh);
+          const dw = bw * scale;
+          const dh = bh * scale;
+          const col = s % COLS;
+          const row = Math.floor(s / COLS);
+          const x = col * CELL_W;
+          const y = 84 + row * CELL_H;
+          ctx.fillStyle = '#2d2d2d';
+          ctx.fillRect(x + 6, y + 6, CELL_W - 12, CELL_H - 12);
+          ctx.drawImage(source, bounds.minX, bounds.minY, bw, bh, x + (CELL_W - dw) / 2, y + 14, dw, dh);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '13px Arial';
+          ctx.fillText('frame ' + frameIndex, x + 12, y + CELL_H - 22);
+          ctx.fillText(Math.round((frameIndex / FRAME_COUNT) * 360) + ' deg', x + 82, y + CELL_H - 22);
+        }
+
+        await ipcRenderer.invoke('save-sheet', canvas.toDataURL('image/png'));
+      }
+
+      run().catch((error) => ipcRenderer.invoke('save-error', error.stack || error.message));
+    </script>
+  </body>
+</html>

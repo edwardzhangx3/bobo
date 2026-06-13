@@ -1,0 +1,17 @@
+node_modules/
+dist/
+out/
+
+*.log
+*_sheet.png
+*_contact_sheet.png
+*_crop_sheet.png
+
+.DS_Store
+Thumbs.db
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+*.zip
